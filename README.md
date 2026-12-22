@@ -14,7 +14,7 @@
 
 Store Pythoine is a lightweight extension for Suite Pythoine that provides application catalogue enrichment and repository-based version discovery. Built with Python, it brings application information and online version checks into Suite Pythoine without introducing a separate desktop interface.
 
-Current release: **0.0.4**
+Current release: **0.0.5**
 
 Repository: <https://github.com/pythoine/store>
 

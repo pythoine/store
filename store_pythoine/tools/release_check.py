@@ -23,7 +23,9 @@ from store_pythoine.catalogue import (
 )
 from store_pythoine.config import cache_dir, data_dir
 
-VERSION = "0.0.4"
+VERSION = "0.0.5"
+STORE_REVISION = 7
+GPL3_TEXT_SHA256 = "972a178adadacfbdddec346b16d45fd4ed9937ec5e4a5bb46d8685ba4e73a0b1"
 PACKAGE = Path(__file__).resolve().parent.parent
 ROOT = PACKAGE.parent
 EXCLUDED = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "build", "dist", ".venv", "venv"}
@@ -35,13 +37,27 @@ def audit(errors: list[str]) -> None:
             errors.append(message)
 
     check(APP_VERSION == VERSION, "Store Python version mismatch")
-    package_manifest = json.loads((ROOT / "store-pythoine.json").read_text(encoding="utf-8"))
-    check(package_manifest.get("version") == VERSION, "Store package manifest version mismatch")
+    check(sorted(path.name for path in ROOT.iterdir() if path.is_file() and path.suffix.casefold() == ".json")
+          == ["suite-pythoine-component.json"], "Store must have exactly one root identity JSON")
+    licence = ROOT / "LICENSE"
+    check(licence.is_file() and not licence.is_symlink(), "Exact regular root LICENSE required")
+    if licence.is_file():
+        check(hashlib.sha256(b" ".join(licence.read_bytes().split())).hexdigest() == GPL3_TEXT_SHA256,
+              "Store LICENSE does not match the full GPLv3 reference")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    check([line.strip() for line in readme.splitlines() if line.strip().startswith("Current release:")]
+          == [f"Current release: **{VERSION}**"], "Store README version mismatch")
     component_manifest = json.loads((ROOT / "suite-pythoine-component.json").read_text(encoding="utf-8"))
     check(component_manifest.get("id") == "store-pythoine", "Store Suite component manifest identity mismatch")
     check(component_manifest.get("version") == VERSION, "Store Suite component manifest version mismatch")
-    check(component_manifest.get("repository") == "https://github.com/brunonlinespace/store-pythoine",
+    check(component_manifest.get("repository") == "https://github.com/pythoine/store",
           "Store Suite component manifest repository mismatch")
+    check(component_manifest.get("publisher_id") == component_manifest.get("publisher") == "brunonlinespace",
+          "Store publisher identity mismatch")
+    check(component_manifest.get("component_kind") == "extension" and component_manifest.get("extensions") == []
+          and component_manifest.get("capabilities") == {"routing": False, "open": False, "create": False},
+          "Store must remain a non-routing extension")
+    check(component_manifest.get("portable_command") == ["main.py"], "Store portable command mismatch")
 
     check(not (PACKAGE / "app.py").exists(), "standalone Store Qt window remains packaged")
     check(not (PACKAGE / "suite_bridge.py").exists(), "standalone Store Suite-query bridge remains packaged")
@@ -60,7 +76,9 @@ def audit(errors: list[str]) -> None:
         check(token in main_source, f"headless Store command missing: {token}")
     check("refresh_repositories" in main_source and "refresh_remote" not in main_source,
           "Store refresh CLI still uses the central catalogue authority")
-    check("DEFAULT_CATALOGUE_URL" not in catalogue_source and "raw.githubusercontent.com/brunonlinespace/store-pythoine/main/store-content.json" not in catalogue_source,
+    check("DEFAULT_CATALOGUE_URL" not in catalogue_source
+          and "raw.githubusercontent.com/brunonlinespace/store-pythoine/main/store-content.json" not in catalogue_source
+          and "raw.githubusercontent.com/pythoine/store/main/store-content.json" not in catalogue_source,
           "central Store version catalogue URL remains authoritative")
     check("suite-trusted-components.json" in repository_source,
           "Store does not consume Suite's trusted repository projection")
@@ -70,25 +88,26 @@ def audit(errors: list[str]) -> None:
           "repository checker does not use the distributed Suite component declaration")
 
     bundled = json.loads((PACKAGE / "store-content.json").read_text(encoding="utf-8"))
-    check(bundled.get("schema") == 3 and bundled.get("store_revision") == 6,
-          "Store 0.0.4 content schema/revision mismatch")
+    check(bundled.get("schema") == 3 and bundled.get("store_revision") == STORE_REVISION,
+          "Store content schema/revision mismatch")
     bundled_rows = {str(row.get("id")): row for row in bundled.get("components", []) if isinstance(row, dict)}
     own = bundled_rows.get("store-pythoine", {})
     check(own.get("latest_version") == VERSION, "Store self-enrichment version mismatch")
+    check(own.get("release_url") == "https://github.com/pythoine/store/releases", "Store bundled release URL mismatch")
     check(own.get("check_status") == "unchecked", "bundled Store self state should be unchecked/offline")
     check("central" in str(own.get("release_notes", "")).casefold(),
           "Store release notes do not document removal of central version authority")
 
     old_data = os.environ.get("XDG_DATA_HOME")
     old_cache = os.environ.get("XDG_CACHE_HOME")
-    with tempfile.TemporaryDirectory(prefix="store-004-repository-") as folder:
+    with tempfile.TemporaryDirectory(prefix="store-005-repository-") as folder:
         os.environ["XDG_DATA_HOME"] = str(Path(folder) / "data")
         os.environ["XDG_CACHE_HOME"] = str(Path(folder) / "cache")
         try:
             manifest, source = load_best_local()
             target = publish_manifest(manifest)
             check(source == "bundled", "fresh Store did not select bundled local content")
-            check(manifest.revision == 6, "fresh Store did not select revision 6")
+            check(manifest.revision == STORE_REVISION, "fresh Store did not select current revision")
             check(target == data_dir() / "store-content.json" and target.is_file(),
                   "Store did not publish to stable XDG data location")
 
@@ -99,8 +118,19 @@ def audit(errors: list[str]) -> None:
                 "components": [{"id": "nuxpad", "latest_version": "999.0"}],
             }), encoding="utf-8")
             selected, selected_source = load_best_local()
-            check(selected.revision == 6 and selected_source == "bundled",
+            check(selected.revision == STORE_REVISION and selected_source == "bundled",
                   "old central cache masked the newer repository-authority Store release")
+
+            # A same-schema 0.0.4 snapshot must not mask the corrected release URL.
+            stale_cache.write_text(json.dumps({
+                "schema": 3, "publisher_id": "brunonlinespace", "store_revision": 6,
+                "components": [{"id": "store-pythoine", "latest_version": "0.0.4",
+                                "release_url": "https://github.com/brunonlinespace/store-pythoine/releases"}],
+            }), encoding="utf-8")
+            selected, selected_source = load_best_local()
+            check(selected.revision == STORE_REVISION and selected_source == "bundled"
+                  and selected.by_id()["store-pythoine"].release_url == "https://github.com/pythoine/store/releases",
+                  "0.0.4 cache masked the corrected Store metadata")
 
             media_root = Path(folder) / "authored-content"
             media_file = media_root / "media" / "rico-plus" / "window.png"
@@ -120,7 +150,7 @@ def audit(errors: list[str]) -> None:
             check(published_media.is_file() and published_media.read_bytes() == media_bytes,
                   "verified Store screenshot media was not copied into XDG data")
 
-            # Reset local selection to the 0.0.4 bundled seed before repository refresh.
+            # Reset local selection to the current bundled seed before repository refresh.
             if stale_cache.exists():
                 stale_cache.unlink()
             publish_manifest(load_best_local()[0])
@@ -133,7 +163,7 @@ def audit(errors: list[str]) -> None:
                     {"id": "nuxpad", "name": "Nuxpad 2", "publisher_id": "brunonlinespace",
                      "repository": "https://github.com/brunonlinespace/nuxpad"},
                     {"id": "store-pythoine", "name": "Store Pythoine", "publisher_id": "brunonlinespace",
-                     "repository": "brunonlinespace/store-pythoine"},
+                     "repository": "pythoine/store"},
                     {"id": "no-repo", "name": "No Repo", "publisher_id": "brunonlinespace", "repository": None},
                 ],
             }
@@ -173,10 +203,10 @@ def audit(errors: list[str]) -> None:
                         "id": "nuxpad", "version": "2.1.1", "publisher_id": "brunonlinespace",
                         "repository": "https://github.com/brunonlinespace/nuxpad",
                     }
-                elif "/store-pythoine/" in url:
+                elif "/pythoine/store/" in url:
                     payload = {
-                        "id": "store-pythoine", "version": "0.0.4", "publisher": "brunonlinespace",
-                        "repository": "https://github.com/brunonlinespace/store-pythoine",
+                        "id": "store-pythoine", "version": VERSION, "publisher": "brunonlinespace",
+                        "repository": "https://github.com/pythoine/store",
                     }
                 else:
                     raise OSError("unexpected repository")
@@ -190,8 +220,10 @@ def audit(errors: list[str]) -> None:
                       "repository refresh counts are incorrect")
                 check(by_id["nuxpad"].latest_version == "2.1.1" and by_id["nuxpad"].check_status == "ok",
                       "Nuxpad repository did not become authoritative for its version")
-                check(by_id["store-pythoine"].latest_version == "0.0.4" and by_id["store-pythoine"].check_status == "ok",
+                check(by_id["store-pythoine"].latest_version == VERSION and by_id["store-pythoine"].check_status == "ok",
                       "Store did not discover its own version through its authorised repository")
+                check(by_id["store-pythoine"].release_url == "https://github.com/pythoine/store/releases",
+                      "Store discovery returned an obsolete release URL")
                 check(by_id["no-repo"].check_status == "unavailable" and by_id["no-repo"].latest_version is None,
                       "component without a supported repository was not isolated as unavailable")
                 check(all("raw.githubusercontent.com" in url for url in calls),
@@ -221,7 +253,7 @@ def audit(errors: list[str]) -> None:
             # repository discovery. It is tested independently with synthetic metadata.
             package_bytes = b"verified-store-package-fixture"
             package_digest = hashlib.sha256(package_bytes).hexdigest()
-            acquisition_manifest = StoreManifest(6, (StoreEntry(
+            acquisition_manifest = StoreManifest(STORE_REVISION, (StoreEntry(
                 "rico-plus", latest_version="9.9.9",
                 download_url="https://example.invalid/rico-plus.zip",
                 sha256=package_digest, package_size=len(package_bytes), package_type="source-zip",

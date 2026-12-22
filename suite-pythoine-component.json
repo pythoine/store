@@ -6,9 +6,9 @@
   "extensions": [],
   "portable_command": ["main.py"],
   "icon": "store_pythoine/assets/store-pythoine.png",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "publisher": "brunonlinespace",
-  "repository": "https://github.com/brunonlinespace/store-pythoine",
+  "repository": "https://github.com/pythoine/store",
   "tagline": "Get Pythoinated!",
   "publisher_id": "brunonlinespace",
   "capabilities": {
